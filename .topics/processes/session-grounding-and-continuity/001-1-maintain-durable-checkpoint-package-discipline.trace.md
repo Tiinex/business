@@ -133,8 +133,8 @@ These fields are presentation/disposition only. Host-specific naming/branching s
 
 - [sha256-base64url-c14n-v2](https://github.com/Tiinex/docs/blob/3988951208eb9a8926e84ab42625d4b42fa00c2d/.topics/.validators/sha256-base64url-c14n-v2.validator.md)
   - Towards: [001-session-grounding-and-continuity-process.trace.md](001-session-grounding-and-continuity-process.trace.md)
-  - Value: L4AEKlaMovHFKlOxuyZLApsyM1TG5fNzZcVCSuFChzs
+  - Value: jbyaNsGq4JZ1xNNRq78QY_XD2kxsqr0Hz9cg256vzFM
 
 - [sha256-base64url-c14n-v2](https://github.com/Tiinex/docs/blob/3988951208eb9a8926e84ab42625d4b42fa00c2d/.topics/.validators/sha256-base64url-c14n-v2.validator.md)
   - Towards: self
-  - Value:bheTt2USotJ0_fg5bmo2vLItUeSgIe7p85bjZm5gmqA
+  - Value:pzCnPcwPvKpUkdIffqEAdO9XwIwi3mgJTK7z8MEIA_8

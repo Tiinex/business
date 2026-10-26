@@ -23,7 +23,7 @@
 
 - Name: Tiinex Session Grounding And Continuity Profile
 - Version: 1
-- Canonical Identifier: tiinex.process.session-grounding-and-continuity.v1
+- Canonical Identifier: tiinex.process.tiinex-session-grounding-and-continuity-profile.v1
 - Human Label: Tiinex Session Grounding And Continuity Profile
 
 ## Purpose And Scope
@@ -148,4 +148,4 @@ Sigma owns the final human acceptance when that acceptance is the declared Tiine
 
 - [sha256-base64url-c14n-v2](https://github.com/Tiinex/docs/blob/3988951208eb9a8926e84ab42625d4b42fa00c2d/.topics/.validators/sha256-base64url-c14n-v2.validator.md)
   - Towards: self
-  - Value:L4AEKlaMovHFKlOxuyZLApsyM1TG5fNzZcVCSuFChzs
+  - Value:jbyaNsGq4JZ1xNNRq78QY_XD2kxsqr0Hz9cg256vzFM
