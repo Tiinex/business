@@ -1,0 +1,44 @@
+Core release unblock candidate, 2026-12-03 UTC
+
+GitHub failing job: https://github.com/Tiinex/core/actions/runs/47123630593/job/144313962631
+Exact checkout: Tiinex/core 2efd16ce3c203d48db28a846cf4553da95966638
+Core base tree: 57a05b3f67762c0439e10e810086b165164a9d0f
+Native source: Tiinex/native 8cafc9bf6ecf7c153645af94fda498130ddd5a16
+Native tree: f6ae5f19e67f952374f86b27523e0d0ffe9e3b8f
+Business fixture snapshot: Tiinex/business 1c7abfa69180e5a328b94605a11badbef1b1a4d4
+Business tree: 6114e5956accb60ec37e18c984ad284ebf76f0af
+Candidate Git tree: 02ad26c5b7ac95287feb82bffe9427df6533cb4f
+Patch SHA-256: ef0fe69b62750019696955c982db4241b34148e9c40947cb3112c6213740300e
+
+Source identities: local Git tree reconstruction from selected, hash-qualified carrier Workspace archive bytes matched the remote commit trees exactly. Candidate patch replay reproduced the candidate tree exactly. No remote mutation.
+
+Reproduce in an isolated checkout with Core and Native as siblings:
+  git clone https://github.com/Tiinex/core.git core
+  git -C core checkout --detach 2efd16ce3c203d48db28a846cf4553da95966638
+  git clone https://github.com/Tiinex/native.git native
+  git -C native checkout --detach 8cafc9bf6ecf7c153645af94fda498130ddd5a16
+  git -C core apply --check /absolute/path/core-ci-native-test-qualification.patch
+  git -C core apply --index /absolute/path/core-ci-native-test-qualification.patch
+  git -C core write-tree
+  # Expect candidate Git tree above. Do not overwrite another branch or uncommitted changes.
+  cd core
+  export TIINEX_TEST_NATIVE_ROOT="$(cd ../native && pwd)"
+  unset TIINEX_TEST_BUSINESS_ROOT
+  npm ci --ignore-scripts --no-audit --no-fund
+  npm run validate
+  npm pack --dry-run --json
+
+Observed local reproduction (Node v22.16.0, npm 10.9.2, not GitHub Actions Node 24):
+- Initial exact source + Native + Business: 779/801 passes; 22 failed, 0 skipped.
+- First candidate: 801/802 passes; 1 failed, 0 skipped. The new bootstrap check hardcoded Native package identity and tripped an existing content-ownership regression. Removed package-specific check, kept nonempty selected schema check; independent ownership test 3/3 pass.
+- Final clean replay, only Core and Native, no external Business sibling or Business root environment: git apply --check and --index PASS; candidate tree exact; npm ci PASS; npm run validate exit 0; 802/802 pass, 0 failures, 0 skipped; portable smoke and bootstrap embedded-qualified PASS. Bootstrap reported 1 content source, 366 content files. npm pack dry-run PASS; no test/ files in the distribution.
+- No GitHub Actions run against candidate; no remote commit or publication; no extension-vscode release validation. Node version differs from CI. Full local logs attached.
+
+Candidate scope: CI and publish workflow Native checkout and pinned content, reproducible exact historical Business test fixtures (test-only, excluded from npm pack), fixture/contract regression alignment and nonempty bootstrap schema content check. No src/ mechanics changed, no Docs/Native/Business live source changed, no new dependencies. One additional test explicitly rejects an unqualified historical Parent schema reference.
+
+Review before landing: inspect patch, preserve current branch changes, recheck pinned head and Native pin; if head changed reconcile. Feature branch CI on actual Actions runner. Do not push master, merge, or publish without separately qualified authorization; publication workflow can auto-publish on master if enabled. Extension master 9117dc6f8a2a9ebd66a8f87bbb01826a1e538a76 version 0.1.7 pins @tiinex/core 0.45.0 and @tiinex/native 0.1.0; check intended packed dependencies and release validation independently. Core npm release sentinel source version 999.0.0 is not a verified published version; use current release policy rather than guessing.
+
+Local preserved log digests:
+b0049cbdafec4d88f1ab9b1e73dac3a5fa4d46f7d99997d198cb0cfbfcc5eead  core-baseline-validate.log
+b022e2cad1456b1f68b3209a8e6a2020b8ad9329e279010ab4e2b6eb90ba8ea9  core-candidate-iteration-validate.log
+75ffbc887a545e8d35c28aa7aae7743fa74cf92b248ec28eb648072b609bf8fb  core-final-validate.log

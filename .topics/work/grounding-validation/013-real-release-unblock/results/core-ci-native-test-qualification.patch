@@ -1,0 +1,956 @@
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index d0a5de7f9a6fb91559610bdb0765a6a881b15360..10c0650caf7fdafcced514b129eb56551d602511 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -5,13 +5,27 @@ permissions:
+ jobs:
+   verify:
+     runs-on: ubuntu-latest
++    defaults:
++      run:
++        working-directory: core
+     timeout-minutes: 20
++    env:
++      TIINEX_TEST_NATIVE_ROOT: ${{ github.workspace }}/native
+     steps:
+       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+         with:
++          path: core
+           fetch-depth: 0
+           ref: ${{ github.sha }}
+           persist-credentials: false
++      # Explicit, immutable first-party content input; not a Core runtime dependency.
++      - name: Checkout qualified Native test content
++        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
++        with:
++          repository: Tiinex/native
++          ref: 8cafc9bf6ecf7c153645af94fda498130ddd5a16
++          path: native
++          persist-credentials: false
+       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+         with:
+           node-version: '24'
+diff --git a/.github/workflows/publish.yml b/.github/workflows/publish.yml
+index 674c7e9343d5708b23aee68f71fed245c3f7661a..24745448c75d7aa1977443b27e530546ff53f5e5 100644
+--- a/.github/workflows/publish.yml
++++ b/.github/workflows/publish.yml
+@@ -12,19 +12,32 @@ jobs:
+   publish:
+     if: vars.TIINEX_ENABLE_NPM_PUBLISH == 'true' && github.ref == 'refs/heads/master' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+     runs-on: ubuntu-latest
++    defaults:
++      run:
++        working-directory: core
+     environment: npm
+     timeout-minutes: 25
+     permissions:
+       contents: read
+       id-token: write
+     env:
++      TIINEX_TEST_NATIVE_ROOT: ${{ github.workspace }}/native
+       TIINEX_ENABLE_NPM_PUBLISH: ${{ vars.TIINEX_ENABLE_NPM_PUBLISH }}
+     steps:
+       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+         with:
++          path: core
+           fetch-depth: 0
+           ref: ${{ github.sha }}
+           persist-credentials: false
++      # Explicit, immutable first-party content input; not a Core runtime dependency.
++      - name: Checkout qualified Native test content
++        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
++        with:
++          repository: Tiinex/native
++          ref: 8cafc9bf6ecf7c153645af94fda498130ddd5a16
++          path: native
++          persist-credentials: false
+       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+         with:
+           node-version: '24'
+diff --git a/test/agent-role-sync.test.mjs b/test/agent-role-sync.test.mjs
+index ede3bf3c5f6a52b3bc5ec9463db0168f47da1c68..df7e72663c093b7f69057ce186f76007b3106e13 100644
+--- a/test/agent-role-sync.test.mjs
++++ b/test/agent-role-sync.test.mjs
+@@ -7,9 +7,8 @@ import { projectPortableAgentRoleSync } from '../src/tooling/portable/agent.role
+ import { runPortableAgentRoleSyncNode } from '../src/tooling/portable/adapters/node/agent.roleSync.node.js';
+ import { sealC14nV2Self } from '../src/integrity/integrity.c14nV2.js';
+ 
+-const ROLE = process.env.TIINEX_TEST_BUSINESS_ROOT
+- ? path.join(process.env.TIINEX_TEST_BUSINESS_ROOT,'.topics/roles/001-1-1-1-1-1-anchor-canonical-holder-cutover-role.trace.md')
+- : '/mnt/data/tiinex-project-business/.topics/roles/001-1-1-1-1-1-anchor-canonical-holder-cutover-role.trace.md';
++import { businessFixtureRoot } from './helpers/business-fixtures.mjs';
++const ROLE = path.join(businessFixtureRoot,'.topics/roles/001-1-anchor-role.trace.md');
+ const TARGET = '.github/agents/tiinex-anchor.agent.md';
+ 
+ test('Core Role agent projection does not grant role holder or execute tools; preserves human edits', async () => {
+@@ -24,7 +23,7 @@ test('Core Role agent projection does not grant role holder or execute tools; pr
+   const next=projectPortableAgentRoleSync({roleMarkdown:role,rolePath:ROLE,targetPath:TARGET,currentMarkdown:withCustom});
+   assert.equal(next.status,'ready'); assert.equal(next.action,'noop'); assert.equal(next.outputMarkdown,withCustom);
+   // A genuinely newer exact Role snapshot regenerates only the owned body.
+-  const changedRole=sealC14nV2Self(role.replace('Role Kind: Tiinex architecture', 'Role Kind: Tiinex bounded architecture'));
++  const changedRole=sealC14nV2Self(role.replace('Role Kind: Tiinex cross-Workspace architecture', 'Role Kind: Tiinex bounded architecture'));
+   assert.equal(changedRole.state,'sealed');
+   const updated=projectPortableAgentRoleSync({roleMarkdown:changedRole.markdown,rolePath:ROLE,targetPath:TARGET,currentMarkdown:withCustom});
+   assert.equal(updated.status,'ready'); assert.equal(updated.action,'replace');
+diff --git a/test/canonical-role-authoring-cutover.test.mjs b/test/canonical-role-authoring-cutover.test.mjs
+index a5e50e26a034ca23d924604267cb02127ab98480..48e1423e1d3b15a25702b2e6863a1070a3483d2d 100644
+--- a/test/canonical-role-authoring-cutover.test.mjs
++++ b/test/canonical-role-authoring-cutover.test.mjs
+@@ -13,7 +13,11 @@ import { runCommonAuthorCli } from '../src/tooling/portable/adapters/cli/cli.com
+ import { parseRoleMaterial } from '../src/tooling/portable/handoff/coldStartQualification.materials.js';
+ import { projectHolderBindingAuthorization } from '../src/tooling/portable/grounding/grounding.holderBindingAuthorization.js';
+ const NATIVE_ROOT = path.resolve(process.env.TIINEX_TEST_NATIVE_ROOT || fileURLToPath(new URL('../../native', import.meta.url)));
+-const BUSINESS_ROOT = path.resolve(process.env.TIINEX_TEST_BUSINESS_ROOT || fileURLToPath(new URL('../../business', import.meta.url)));
++import { businessFixtureRoot } from './helpers/business-fixtures.mjs';
++import { inspectPortableHistoricalSchemaSource } from '../src/tooling/portable/schema/schema.historicalSource.inspect.js';
++import { PORTABLE_HOST_ACTION_RECEIPT_SCHEMA_ID } from '../src/tooling/portable/host/tool.bindings.js';
++import { currentSchemaMarkdown, currentSchemaSourcePath } from './helpers/current-schema-targets.mjs';
++const BUSINESS_ROOT = businessFixtureRoot;
+ const binding = JSON.parse(await readFile(path.join(NATIVE_ROOT, '.topics', '.schemas', 'party', 'role', 'tiinex.party.role.v1.schema.json'), 'utf8'));
+ const runtimeProjection = JSON.parse(await readFile(path.join(NATIVE_ROOT, '.topics', '.schemas', 'party', 'role', 'tiinex.party.role.v1.schema.runtime.json'), 'utf8'));
+ 
+@@ -21,7 +25,10 @@ const ROLE_SCHEMA_SHA = '2887aef16cf827b78fe38c1a2ba97cb5820d79049729d2cf8696ecf
+ const EXACT_PRE_MIGRATION_AXIOM_SHA = 'f17e74db07c6a2d1288119c330a20b3b19cd0eb01f6a2c9f207d21102d9488d5';
+ const EXACT_PRE_MIGRATION_AXIOM_PARENT = new URL('./fixtures/roles/001-2-axiom-role.pre-migration.trace.md', import.meta.url);
+ const EXACT_PRE_MIGRATION_AXIOM_REFERENCE = 'https://github.com/Tiinex/business/blob/0123456789abcdef0123456789abcdef01234567/.topics/roles/001-2-axiom-role.trace.md';
+-const HISTORICAL_SCHEMA_TARGET = 'https://example.invalid/historical/tiinex.party.role.v1.schema.md';
++// Synthetic immutable locator for the byte-equivalent historical-schema test only.
++const HISTORICAL_SCHEMA_COMMIT = '0123456789abcdef0123456789abcdef01234567';
++const HISTORICAL_SCHEMA_PATH = currentSchemaSourcePath('tiinex.party.role.v1');
++const HISTORICAL_SCHEMA_TARGET = `https://github.com/Tiinex/docs/blob/${HISTORICAL_SCHEMA_COMMIT}/${HISTORICAL_SCHEMA_PATH}`;
+ const CURRENT_ROLE_SCHEMA_TARGET = binding.permalink;
+ const VALUES = Object.freeze({
+   'Role Label': 'Historical Loom',
+@@ -40,11 +47,11 @@ function roleBody(assignmentModes = VALUES['Assignment Modes'], includeAssignmen
+   return `# Loom Role\n\n## Role Identity\n\n- Role Label: ${VALUES['Role Label']}\n- Role Kind: ${VALUES['Role Kind']}\n\n## Role Boundary\n\n- In Scope: ${VALUES['In Scope']}\n- Out Of Scope: ${VALUES['Out Of Scope']}\n\n## Authority And Responsibility Boundary\n\n- May Do: ${VALUES['May Do']}\n- Does Not Authorize: ${VALUES['Does Not Authorize']}\n\n## Holder Relationship\n\n- Holder State: ${VALUES['Holder State']}${includeAssignmentModes ? `\n- Assignment Modes: ${assignmentModes}` : ''}\n\n## Interpretation Limits\n\n- Does Not Prove: ${VALUES['Does Not Prove']}\n- Must Not Be Treated As: ${VALUES['Must Not Be Treated As']}`;
+ }
+ 
+-function historicalParentMarkdown() {
++function historicalParentMarkdown(target = HISTORICAL_SCHEMA_TARGET) {
+   const contract = buildArtifactCreationContract({ schemaId: 'tiinex.party.role.v1', transitionType: 'create-artifact' });
+   assert.equal(contract.status, 'ready');
+   const current = renderArtifactCreationDraftMarkdown(contract, { values: VALUES, title: 'Historical Loom', summary: 'Historical Loom', createdAt: '2026-09-01T10:00:00Z' });
+-  const changed = current.replace(/^  - Current Schema: .*$/m, `  - Current Schema: [tiinex.party.role.v1](${HISTORICAL_SCHEMA_TARGET})`);
++  const changed = current.replace(/^  - Current Schema: .*$/m, `  - Current Schema: [tiinex.party.role.v1](${target})`);
+   const resealed = sealC14nV2Self(changed);
+   assert.equal(resealed.state, 'sealed');
+   return `${resealed.markdown}\n`;
+@@ -105,10 +112,15 @@ test('Role Assignment Modes validator accepts only exact canonical serialization
+ 
+ 
+ test('current Business Sigma Role authority is consumed from canonical schema qualification, not raw Assignment Modes parsing', async () => {
+-  const legacyPath = path.join(BUSINESS_ROOT, '.topics', 'roles', '001-4-1-sigma-canonical-holder-cutover-role.trace.md');
+-  const currentPath = path.join(BUSINESS_ROOT, '.topics', 'roles', '001-4-1-1-sigma-role-canonical-assignment-modes-qualification-continuation.trace.md');
+-  const legacy = parseRoleMaterial({ path: legacyPath, markdown: await readFile(legacyPath, 'utf8') });
+-  const current = parseRoleMaterial({ path: currentPath, markdown: await readFile(currentPath, 'utf8') });
++  const currentPath = path.join(BUSINESS_ROOT, '.topics', 'roles', '001-4-sigma-role.trace.md');
++  const currentMarkdown = await readFile(currentPath, 'utf8');
++  // Deliberately invalid synthetic legacy-style serialization; not a historical Business source.
++  const legacyMarkdown = currentMarkdown.replace('- Assignment Modes: handoff, explicit-participation', '- Assignment Modes: handoff,explicit-participation');
++  assert.notEqual(legacyMarkdown, currentMarkdown);
++  const legacySeal = sealC14nV2Self(legacyMarkdown);
++  assert.equal(legacySeal.state, 'sealed');
++  const legacy = parseRoleMaterial({ path: 'synthetic-legacy-sigma-role.trace.md', markdown: legacySeal.markdown });
++  const current = parseRoleMaterial({ path: currentPath, markdown: currentMarkdown });
+   assert.equal(legacy?.canonicalQualification?.state, 'unresolved');
+   assert.ok((legacy?.canonicalQualification?.findings || []).some((finding) => finding.code === 'party.role.assignmentModes.invalid'));
+   assert.equal(current?.canonicalQualification?.state, 'qualified');
+@@ -143,9 +155,22 @@ test('common author preserves exact historical Role Parent schema locator while
+     const parentPath = path.join(dir, '.topics', 'roles', '001-historical-role.trace.md');
+     const bodyPath = path.join(dir, 'body.md');
+     await import('node:fs/promises').then(({ mkdir }) => mkdir(path.dirname(parentPath), { recursive: true }));
+-    await writeFile(parentPath, historicalParentMarkdown(), 'utf8');
++    const parentMarkdown = historicalParentMarkdown();
++    await writeFile(parentPath, parentMarkdown, 'utf8');
+     await writeFile(bodyPath, roleBody(), 'utf8');
+-    const result = await runCommonAuthorCli({ flags: { workspace: dir, schema: 'tiinex.party.role.v1', path: '.topics/roles/001-1-current-role.trace.md', body: bodyPath, parent: '.topics/roles/001-historical-role.trace.md', 'created-at': '2026-09-15T20:30:00Z', authors: 'Loom' } }, {});
++    const flags = { workspace: dir, schema: 'tiinex.party.role.v1', path: '.topics/roles/001-1-current-role.trace.md', body: bodyPath, parent: '.topics/roles/001-historical-role.trace.md', 'created-at': '2026-09-15T20:30:00Z', authors: 'Loom' };
++    await assert.rejects(runCommonAuthorCli({ flags }, {}), /schema-revision-unqualified/);
++    const tool = { id: 'github-test-fixture', name: 'GitHub fetch fixture', description: 'Synthetic read in regression only' };
++    const inspected = inspectPortableHistoricalSchemaSource({ markdown: parentMarkdown, availableTools: [tool] });
++    assert.equal(inspected.status, 'unresolved');
++    const step = inspected.hostAction.steps[0];
++    const proof = { availableTools: [tool], hostPlan: inspected.hostAction, hostReceipt: {
++      schema: PORTABLE_HOST_ACTION_RECEIPT_SCHEMA_ID, actionId: inspected.hostAction.actionId, action: inspected.hostAction.action,
++      steps: [{ stepId: step.stepId, toolId: tool.id, status: 'completed', normalized: { files: [{ path: HISTORICAL_SCHEMA_PATH, content: currentSchemaMarkdown('tiinex.party.role.v1'), source: { repository: 'Tiinex/docs', ref: HISTORICAL_SCHEMA_COMMIT, commit: HISTORICAL_SCHEMA_COMMIT, path: HISTORICAL_SCHEMA_PATH } }] } }]
++    } };
++    const proofFile = path.join(dir, 'proof.json');
++    await writeFile(proofFile, JSON.stringify(proof));
++    const result = await runCommonAuthorCli({ flags: { ...flags, 'historical-parent-proof': proofFile } }, {});
+     assert.equal(result.status, 'qualified', JSON.stringify(result.actionableFindings || result.findingSummary));
+     const candidate = await readFile(path.join(dir, '.topics', 'roles', '001-1-current-role.trace.md'), 'utf8');
+     assert.match(candidate, new RegExp(`Parent Schema: \\[tiinex\\.party\\.role\\.v1\\]\\(${HISTORICAL_SCHEMA_TARGET.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\)`));
+@@ -154,7 +179,7 @@ test('common author preserves exact historical Role Parent schema locator while
+   } finally { await rm(dir, { recursive: true, force: true }); }
+ });
+ 
+-test('common author qualifies a continuation from the exact pre-migration Axiom Role without revalidating historical bytes as the current Role revision', async () => {
++test('common author blocks an unproved exact pre-migration Axiom Role schema revision without rewriting historical bytes', async () => {
+   const parentMarkdown = await readFile(EXACT_PRE_MIGRATION_AXIOM_PARENT, 'utf8');
+   assert.equal(Buffer.byteLength(parentMarkdown, 'utf8'), 4803);
+   assert.equal(createHash('sha256').update(parentMarkdown, 'utf8').digest('hex'), EXACT_PRE_MIGRATION_AXIOM_SHA);
+@@ -164,7 +189,7 @@ test('common author qualifies a continuation from the exact pre-migration Axiom
+   try {
+     const bodyPath = path.join(dir, 'body.md');
+     await writeFile(bodyPath, axiomCurrentRoleBody(), 'utf8');
+-    const result = await runCommonAuthorCli({ flags: {
++    await assert.rejects(runCommonAuthorCli({ flags: {
+       workspace: dir,
+       schema: 'tiinex.party.role.v1',
+       path: '.topics/roles/001-2-1-axiom-role.trace.md',
+@@ -174,14 +199,9 @@ test('common author qualifies a continuation from the exact pre-migration Axiom
+       'parent-reference': EXACT_PRE_MIGRATION_AXIOM_REFERENCE,
+       'created-at': '2026-09-15T21:00:00Z',
+       authors: 'Loom'
+-    } }, {});
+-    assert.equal(result.status, 'qualified', JSON.stringify(result.actionableFindings || result.findingSummary));
+-    assert.equal(result.artifact.parentPath, 'business::.topics/roles/001-2-axiom-role.trace.md');
+-    assert.ok(Number(result.findingSummary?.counts?.warning || 0) >= 1, JSON.stringify(result.findingSummary));
+-
+-    const candidate = await readFile(path.join(dir, '.topics', 'roles', '001-2-1-axiom-role.trace.md'), 'utf8');
+-    assert.match(candidate, new RegExp(`Trace: \\[001-2-axiom-role\\.trace\\.md\\]\\(${EXACT_PRE_MIGRATION_AXIOM_REFERENCE.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\)`));
+-    assert.match(candidate, /- Assignment Modes: explicit-session, handoff/);
++    } }, {}), /schema-revision-unqualified/);
++    await assert.rejects(readFile(path.join(dir, '.topics', 'roles', '001-2-1-axiom-role.trace.md'), 'utf8'), { code: 'ENOENT' });
++    assert.equal(await readFile(EXACT_PRE_MIGRATION_AXIOM_PARENT, 'utf8'), parentMarkdown);
+   } finally { await rm(dir, { recursive: true, force: true }); }
+ });
+ 
+@@ -217,7 +237,7 @@ test('common Role authoring fails closed for missing or invalid Assignment Modes
+       const parentPath = path.join(dir, '.topics', 'roles', '001-historical-role.trace.md');
+       const bodyPath = path.join(dir, 'body.md');
+       await import('node:fs/promises').then(({ mkdir }) => mkdir(path.dirname(parentPath), { recursive: true }));
+-      await writeFile(parentPath, historicalParentMarkdown(), 'utf8');
++      await writeFile(parentPath, historicalParentMarkdown(CURRENT_ROLE_SCHEMA_TARGET), 'utf8');
+       await writeFile(bodyPath, body, 'utf8');
+       const result = await runCommonAuthorCli({ flags: { workspace: dir, schema: 'tiinex.party.role.v1', path: '.topics/roles/001-1-current-role.trace.md', body: bodyPath, parent: '.topics/roles/001-historical-role.trace.md', 'created-at': '2026-09-15T20:30:00Z', authors: 'Loom' } }, {});
+       assert.equal(result.status, 'blocked');
+diff --git a/test/descendant-post-repair.regression.test.mjs b/test/descendant-post-repair.regression.test.mjs
+index ce0ebdc7a6404282d2f628e6d66e527433b20c51..20d25326e0a3a89a612631a06ba06dcda6f5c7f9 100644
+--- a/test/descendant-post-repair.regression.test.mjs
++++ b/test/descendant-post-repair.regression.test.mjs
+@@ -4,7 +4,8 @@ import fs from 'node:fs';
+ import path from 'node:path';
+ import {projectPortableEditorAssistance} from '../src/tooling/portable/editor/editor.assistance.js';
+ import {canonicalC14nV2SelfState} from '../src/integrity/integrity.c14nV2.js';
+-const root=path.resolve(process.env.TIINEX_TEST_BUSINESS_ROOT || '../business');
++import { businessFixtureRoot } from './helpers/business-fixtures.mjs';
++const root=businessFixtureRoot;
+ const dir=path.join(root,'.topics','initiatives');
+ const names=['001-initiatives.trace.md','001-2-public-trust-contribution-governance-task.trace.md','001-2-1-public-challenge-closure-and-bounty-decision-task.trace.md'];
+ const records=names.map(name=>({path:'.topics/initiatives/'+name,markdown:fs.readFileSync(path.join(dir,name),'utf8')}));
+@@ -34,7 +35,8 @@ test('independently repaired Parent has a separately qualified optional descenda
+ test('unavailable descendant blocks all-or-nothing cascade',()=>{
+  const selected=projectPortableEditorAssistance({records,focusPath:focus,selectedParentPath:records[0].path}).documents[0].actions.find(x=>x.id==='relocate-selected-parent-and-self-seal');
+  assert.ok(selected);
+- const corrupted=records[2].markdown.replace(/  - Trace: \[Public Trust, Contribution And Governance Surface\]\([^)]*\)/,'  - Trace: [Unknown](missing.trace.md)');
++ const corrupted=records[2].markdown.replace(/^(  - Trace: )\[[^\n]+\]\([^\n]+\)$/m,'$1[Unknown](missing.trace.md)');
++ assert.notEqual(corrupted,records[2].markdown,'negative control actually changes the exact Parent locator');
+  const result=projection([records[0],{...records[1],markdown:selected.replacementMarkdown},{...records[2],markdown:corrupted}]);
+  assert.equal(result.actions.some(a=>a.id==='refresh-descendant-integrity'),false,'never infer an ambiguous child Parent');
+ });
+diff --git a/test/entry-catalog.test.mjs b/test/entry-catalog.test.mjs
+index 0bdb289c8ed5d1650665304d0179da5b4c47ba93..d57babd651d4abba56a049ea0ae6c561a90a824d 100644
+--- a/test/entry-catalog.test.mjs
++++ b/test/entry-catalog.test.mjs
+@@ -70,7 +70,7 @@ test('content-source Entry artifacts are qualified through the generic Entry con
+     'tiinex.core.entry.start.v1'
+   ]);
+   assert.equal(catalog.contractAuthority?.schemaId, 'tiinex.entry.v1');
+-  assert.equal(catalog.contractAuthority?.publicationState, 'qualified-local-unpublished', 'The mixed native pack must not pretend the draft Evidence v1 snapshot is fully published');
++  assert.equal(catalog.contractAuthority?.publicationState, 'published-immutable-canonical', 'The pinned Native schema pack must retain its qualified immutable publication authority');
+   assert.ok(catalog.entrySchemaIds.includes('tiinex.entry.session.v1'));
+   for (const entry of catalog.entries) {
+     assert.equal(entry.sourceKind, 'content-source');
+diff --git a/test/fixtures/business/.topics/001-tiinex.trace.md b/test/fixtures/business/.topics/001-tiinex.trace.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..9cd4867c3c79966349f65b7c9b17e8d62fbc398c
+--- /dev/null
++++ b/test/fixtures/business/.topics/001-tiinex.trace.md
+@@ -0,0 +1,45 @@
++# Continuity Context
++
++- Envelope Schema: [tiinex.root.v1](https://github.com/Tiinex/docs/blob/8145c280093dff5d0b67db2aa72d5f5c12b6c7cb/.topics/.schemas/tiinex.root.v1.schema.md)
++- Current
++  - Current Schema: [tiinex.party.organization.v1](https://github.com/Tiinex/docs/blob/d0e2b274558c2ee931c84318e4b84411a9da3265/.topics/.schemas/party/organization/tiinex.party.organization.v1.schema.md)
++  - Created At: 2026-08-26 14:55:00
++  - Summary: Current Tiinex project-organization root for organizational, operating, and financial continuity.
++  - Status: accepted/local
++  - Why: Serve as the durable organizational root for current Tiinex work so Projects, Roles, financing, and organizational Tasks can be understood through explicit provenance rather than chat history or repository prose.
++
++---
++
++# Tiinex
++
++## Organization Identity
++
++- Organization Label: Tiinex
++- Organization Kind: project organization
++- Public Name: Tiinex
++- Website Or Source: https://github.com/Tiinex
++
++## Organization Boundary
++
++- In Scope: the open-source Tiinex project and its organizational continuity represented in the tiinex/business workspace
++- Out Of Scope: unrelated personal activity and organizations or authority not explicitly connected to Tiinex
++
++## Unit Or Parent Relationship
++
++- Relationship State: no parent organization declared in this artifact
++
++## Representation Boundary
++
++- Who May Represent: representation is determined by separately declared roles, authority, instruments, or supporting artifacts
++- What Is Not Proven: this organization artifact does not grant representation authority to any person or role
++
++## Interpretation Limits
++
++- Does Not Prove: legal incorporation, ownership, representation authority, governance rights, or financial/accounting correctness
++- Must Not Be Treated As: legal registration, delegation, or proof that a particular party may act for Tiinex
++
++# Continuity Integrity
++
++- [sha256-base64url-c14n-v2](https://github.com/Tiinex/docs/blob/3988951208eb9a8926e84ab42625d4b42fa00c2d/.topics/.validators/sha256-base64url-c14n-v2.validator.md)
++  - Towards: self
++  - Value: KRG1B-Ji9_5r_lohBI9hzKRBujgWn26w284R1nw2jZs
+\ No newline at end of file
+diff --git a/test/fixtures/business/.topics/initiatives/001-1-tiinex-project.trace.md b/test/fixtures/business/.topics/initiatives/001-1-tiinex-project.trace.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..a2e80b2d4bbf80f35ab59ac1438380cd635c1b4b
+--- /dev/null
++++ b/test/fixtures/business/.topics/initiatives/001-1-tiinex-project.trace.md
+@@ -0,0 +1,62 @@
++# Continuity Context
++
++- Envelope Schema: [tiinex.root.v1](https://github.com/Tiinex/docs/blob/302506f90537dc23d6f88ad0bd0bb9c97c6cf9f6/.topics/.schemas/tiinex.root.v1.schema.md)
++- Parent
++  - Parent Schema: [tiinex.topic.v1](https://github.com/Tiinex/docs/blob/053d46ce082d4ec261b82abc44ecca403d61e240/.topics/.schemas/core/topic/tiinex.topic.v1.schema.md)
++  - Created At: 2026-08-26 14:57:00
++  - Trace: [001-initiatives.trace.md](001-initiatives.trace.md)
++  - Origin:
++    - [relative](001-initiatives.trace.md)
++- Current
++  - Current Schema: [tiinex.project.v1](https://github.com/Tiinex/docs/blob/302506f90537dc23d6f88ad0bd0bb9c97c6cf9f6/.topics/.schemas/coordination/project/tiinex.project.v1.schema.md)
++  - Created At: 2026-10-03 22:13:00
++  - Authors: Anchor; Sigma
++  - Why: Establish the durable Project hierarchy requested after fresh-start cleanup without reviving stale execution lineage or using Projects as generic folders.
++  - Summary: Umbrella Project for coherent Tiinex development across real outcome Projects without coupling Project identity to Workspace layout.
++  - Status: ready/local
++
++---
++
++# Tiinex
++
++## Project Identity
++
++- Description: Umbrella Project for developing Tiinex as one coherent recoverable human/AI work system across organizational, semantic, operational, human-facing, and exploratory product outcomes.
++- Boundary: This Project coordinates durable child Projects and their outcomes. It is not the Tiinex Organization itself, does not make Workspaces into Projects, and does not imply that every child Project or historical frontier is active.
++
++## Project Purpose And Scope
++
++- Description: Keep Tiinex development coherent while allowing Business, Core, Tooling, Viewer, Playthings, and future real Projects to own distinct outcome boundaries and to span whatever Workspaces their work actually requires.
++- Boundary: Project structure follows purpose and outcomes rather than repository layout. Tasks and Task children remain the default execution decomposition; new Projects require an independently meaningful purpose/scope/outcome boundary.
++
++## Parties And Resources
++
++- Relevant Parties: Sigma for human intent and acceptance; Anchor and qualified specialist Roles for coordination, design, implementation, review, and handoff according to current Role authority.
++- Relevant Resources: Tiinex Business organizational material, Work Lifecycle and specialized Processes, current Project/Task topology Decision, canonical semantic authority, Tooling/runtime, Viewer/host surfaces, and product Workspaces.
++
++## Coordination State
++
++- Description: This is the fresh current umbrella Project boundary established after Major 017 cleanup. Its immediate child Projects define durable directions without reactivating historical execution leaves. Concrete execution must still be spawned as qualified Project or Task work through Tiinex Work Lifecycle.
++- Boundary: Existing pre-portfolio Projects `003 Native Schema Authority Extraction` and `004 Deterministic Lineage Maintenance` remain truthful current transition Projects and are not silently reparented merely to make the new portfolio visually tidy.
++
++## Milestones And Outcomes
++
++- Description: Maintain a coherent Tiinex system in which organizational intent, semantic contracts, portable operations, human-facing interpretation, and bounded product experiments can evolve without hidden project truth or repository-shaped taxonomy.
++- Boundary: Child Project progress and repository implementation evidence remain authoritative for their own outcomes; this umbrella does not manufacture completion from aggregation.
++
++## Interpretation Limits
++
++- Does Not Prove: product completion, commercial readiness, semantic closure, Tooling completeness, Viewer readiness, Playthings readiness, or activity in any child Project.
++- Must Not Be Treated As: the Tiinex Organization artifact, a Workspace catalog, a mandatory Parent for authority artifacts, or permission to create Projects as generic grouping folders.
++
++---
++
++# Continuity Integrity
++
++- [sha256-base64url-c14n-v2](https://github.com/Tiinex/docs/blob/3988951208eb9a8926e84ab42625d4b42fa00c2d/.topics/.validators/sha256-base64url-c14n-v2.validator.md)
++  - Towards: [001-initiatives.trace.md](001-initiatives.trace.md)
++  - Value: 4lC_zfVdASVV7I1bW2rVTcT85DRSNhrgISV46KBKSMA
++
++- [sha256-base64url-c14n-v2](https://github.com/Tiinex/docs/blob/3988951208eb9a8926e84ab42625d4b42fa00c2d/.topics/.validators/sha256-base64url-c14n-v2.validator.md)
++  - Towards: self
++  - Value: MWXtitxNiwcUNXYQBLVQS0uTRo2A8Uk-dvHz_qAVuSs
+\ No newline at end of file
+diff --git a/test/fixtures/business/.topics/initiatives/001-2-1-public-challenge-closure-and-bounty-decision-task.trace.md b/test/fixtures/business/.topics/initiatives/001-2-1-public-challenge-closure-and-bounty-decision-task.trace.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..7bace84c841bb780a6ad924732b2dd958ded681b
+--- /dev/null
++++ b/test/fixtures/business/.topics/initiatives/001-2-1-public-challenge-closure-and-bounty-decision-task.trace.md
+@@ -0,0 +1,74 @@
++# Continuity Context
++
++- Envelope Schema: [tiinex.root.v1](https://github.com/Tiinex/docs/blob/302506f90537dc23d6f88ad0bd0bb9c97c6cf9f6/.topics/.schemas/tiinex.root.v1.schema.md)
++- Parent
++  - Parent Schema: [tiinex.task.v1](https://github.com/Tiinex/docs/blob/053d46ce082d4ec261b82abc44ecca403d61e240/.topics/.schemas/core/task/tiinex.task.v1.schema.md)
++  - Created At: 2026-08-26 22:30:00
++  - Trace: [001-2-public-trust-contribution-governance-task.trace.md](001-2-public-trust-contribution-governance-task.trace.md)
++  - Origin:
++    - [relative](001-2-public-trust-contribution-governance-task.trace.md)
++- Current
++  - Current Schema: [tiinex.task.v1](https://github.com/Tiinex/docs/blob/302506f90537dc23d6f88ad0bd0bb9c97c6cf9f6/.topics/.schemas/core/task/tiinex.task.v1.schema.md)
++  - Created At: 2026-10-12 01:29:19
++  - Authors: Anchor; Sigma
++  - Why: Materialize the imminent public AI-lineage challenge closure so the published 1000 SEK commitment, submission evidence, qualification, judging, payout, and final result do not remain only in conversation context.
++  - Summary: Bounded public-challenge closure task for reproducible qualification of the two current Tiinex/docs submissions and a traceable post-deadline bounty Decision.
++  - Status: accepted/local
++
++---
++
++# Public Challenge Closure And Bounty Decision
++
++## Objective
++
++Close the published "build a traceable AI lineage schema and prove it works" challenge transparently after its 2026-09-01 deadline or other published closing condition, using the criteria participants actually received and preserving qualification, comparative judgment, payout, credit, and closure provenance.
++
++## Done Criteria
++
++- Preserve the original challenge/publication Origin, 1000 SEK commitment, closing condition, published judging criteria, AI-allowed boundary, and any published participant feedback relevant to fair interpretation.
++- Revalidate every submitted candidate against the same current qualification procedure before final judging.
++- Reproduce the claimed working proof/validator rather than treating a README or submission claim as independent evidence.
++- Separate qualification from comparative ranking: a candidate must first demonstrate a working proof and compatible Tiinex lineage/schema use before "strongest proof" decides the bounty.
++- Judge usefulness, clarity, lineage compatibility, and participant/third-party evidence using the published criteria rather than adding effort-hours or other retroactive criteria.
++- Preserve per-submission evidence, the comparative Decision, payout/result, proof of payment/distribution when performed, and public closure/credit.
++- Give both submitters the same opportunity to rebase/revalidate/currentize before the deadline when doing so remains consistent with the published challenge.
++
++## Current Submission Set To Revalidate
++
++- Tiinex/docs PR #1, Jorel97: bounty-transparency lineage schema plus a concrete artifact for the real challenge and a Python standard-library validator. Last observed strength: real challenge dogfood. Last observed weakness: proof is substantially self-referential and structural; independent reproduction/current Tooling usage still needs qualification.
++- Tiinex/docs PR #3, auruminternum: generalized bounty schema plus synthetic trace and dependency-free Node validator. Last observed strength: explicit general settlement model. Last observed weakness: synthetic rather than real-challenge proof, lineage choices require semantic scrutiny, and mergeability/current compatibility must be freshly rechecked.
++- These descriptions are pre-judging observations, not winner selection and not substitutes for deadline-time evidence.
++
++## Fairness Boundary
++
++- AI assistance was explicitly allowed; do not penalize it as an unpublished criterion.
++- Low competition does not invalidate the bounty commitment when a qualifying strongest proof exists.
++- Competition strength does not make a broken/non-working proof qualify.
++- Do not penalize a submission merely because Tiinex evolved while the challenge remained open; qualify against the current target with a fair opportunity to update where appropriate.
++
++## Scope
++
++- Challenge qualification, evidence reproduction, fair comparison, final Decision, payout/result provenance, and closure communication.
++- Do not change the published challenge rules retroactively or expand this task into a general bounty-platform redesign.
++- Use current Tooling only where it helps reproduce evidence; the task does not require new Tooling implementation unless a separate bounded blocker is materialized.
++
++## Dependencies
++
++- [Historical Public Trust, Contribution And Governance Surface](https://github.com/Tiinex/business/blob/b32b926678aaf8861bcfb756eb65a8df5e49ea71/.topics/initiatives/001-7-public-trust-contribution-governance-task.trace.md)
++- Existing Business financing/bounty lineage.
++- Public Tiinex/docs challenge, PRs, comments, and reproducible submitted code at closure time.
++- Sigma for final human payout/durability action; Anchor for evidence/reconciliation; Axiom only if schema-semantic ambiguity needs bounded review; Loom only if Tooling reproduction requires implementation expertise.
++
++---
++
++---
++
++# Continuity Integrity
++
++- [sha256-base64url-c14n-v2](https://github.com/Tiinex/docs/blob/3988951208eb9a8926e84ab42625d4b42fa00c2d/.topics/.validators/sha256-base64url-c14n-v2.validator.md)
++  - Towards: [001-2-public-trust-contribution-governance-task.trace.md](001-2-public-trust-contribution-governance-task.trace.md)
++  - Value: eLrXXD3B8znYrTb8q5clyllf7lhpBLasGEKqNUyHoAo
++
++- [sha256-base64url-c14n-v2](https://github.com/Tiinex/docs/blob/3988951208eb9a8926e84ab42625d4b42fa00c2d/.topics/.validators/sha256-base64url-c14n-v2.validator.md)
++  - Towards: self
++  - Value: yrapsLfbUn3R8NnQyWivYO_ggtIsqXCFQiyydYK_4E4
+\ No newline at end of file
+diff --git a/test/fixtures/business/.topics/initiatives/001-2-public-trust-contribution-governance-task.trace.md b/test/fixtures/business/.topics/initiatives/001-2-public-trust-contribution-governance-task.trace.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..f5c3b6aab70980c86a51356a463f28475d76b1bc
+--- /dev/null
++++ b/test/fixtures/business/.topics/initiatives/001-2-public-trust-contribution-governance-task.trace.md
+@@ -0,0 +1,53 @@
++# Continuity Context
++
++- Envelope Schema: [tiinex.root.v1](https://github.com/Tiinex/docs/blob/8145c280093dff5d0b67db2aa72d5f5c12b6c7cb/.topics/.schemas/tiinex.root.v1.schema.md)
++- Parent
++  - Parent Schema: [tiinex.topic.v1](https://github.com/Tiinex/docs/blob/911d4cf990e35ce25a56e8f376d296e327c48260/.topics/.schemas/core/topic/tiinex.topic.v1.schema.md)
++  - Created At: 2026-08-26 14:57:00
++  - Trace: [Initiatives](001-initiatives.trace.md)
++  - Origin:
++    - [relative](001-initiatives.trace.md)
++- Current
++  - Current Schema: [tiinex.task.v1](https://github.com/Tiinex/docs/blob/053d46ce082d4ec261b82abc44ecca403d61e240/.topics/.schemas/core/task/tiinex.task.v1.schema.md)
++  - Created At: 2026-08-26 22:30:00
++  - Authors: Anchor; Sigma
++  - Summary: Public Trust, Contribution And Governance Surface
++  - Status: draft/local
++
++---
++
++# Public Trust, Contribution And Governance Surface
++
++## Objective
++
++Provide a concise public trust surface that lets contributors, users, and potential supporters understand Tiinex identity, licensing, contribution boundaries, security/contact paths, governance, support, and funding without reading internal history.
++
++## Done Criteria
++
++- Public project surfaces clearly distinguish Tiinex identity, current grounding, historical material, and experimental work.
++- Organization-level contribution, security, support, governance, and funding guidance can be projected without duplicating hidden competing authority.
++- Public files point back to durable Tiinex authority where deeper provenance matters.
++- The surface remains credible for a one-human open-source project using AI roles without representing AI as legal persons or employees.
++
++## Scope
++
++- Do not create marketing claims unsupported by current artifacts.
++- Keep public projection shorter than internal provenance.
++- Do not make GitHub presentation files the sole semantic authority for Business decisions.
++
++## Dependencies
++
++- Business organization/role/initiative artifacts.
++- Current Tiinex .github orientation material and Apache-2.0 licensing.
++
++---
++
++# Continuity Integrity
++
++- [sha256-base64url-c14n-v2](https://github.com/Tiinex/docs/blob/3988951208eb9a8926e84ab42625d4b42fa00c2d/.topics/.validators/sha256-base64url-c14n-v2.validator.md)
++  - Towards: [Initiatives](001-initiatives.trace.md)
++  - Value: 4lC_zfVdASVV7I1bW2rVTcT85DRSNhrgISV46KBKSMA
++
++- [sha256-base64url-c14n-v2](https://github.com/Tiinex/docs/blob/3988951208eb9a8926e84ab42625d4b42fa00c2d/.topics/.validators/sha256-base64url-c14n-v2.validator.md)
++  - Towards: self
++  - Value: eLrXXD3B8znYrTb8q5clyllf7lhpBLasGEKqNUyHoAo
+\ No newline at end of file
+diff --git a/test/fixtures/business/.topics/initiatives/001-initiatives.trace.md b/test/fixtures/business/.topics/initiatives/001-initiatives.trace.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..97ac444790a153079b5e78cef238e19d3ddb3eb4
+--- /dev/null
++++ b/test/fixtures/business/.topics/initiatives/001-initiatives.trace.md
+@@ -0,0 +1,44 @@
++# Continuity Context
++
++- Envelope Schema: [tiinex.root.v1](https://github.com/Tiinex/docs/blob/8145c280093dff5d0b67db2aa72d5f5c12b6c7cb/.topics/.schemas/tiinex.root.v1.schema.md)
++- Parent
++  - Parent Schema: [tiinex.party.organization.v1](https://github.com/Tiinex/docs/blob/d0e2b274558c2ee931c84318e4b84411a9da3265/.topics/.schemas/party/organization/tiinex.party.organization.v1.schema.md)
++  - Created At: 2026-08-26 14:55:00
++  - Trace: [001-tiinex.trace.md](../001-tiinex.trace.md)
++  - Origin:
++    - [relative](../001-tiinex.trace.md)
++- Current
++  - Current Schema: [tiinex.topic.v1](https://github.com/Tiinex/docs/blob/053d46ce082d4ec261b82abc44ecca403d61e240/.topics/.schemas/core/topic/tiinex.topic.v1.schema.md)
++  - Created At: 2026-08-26 14:57:00
++  - Authors: Anchor
++  - Why: Keep this current organizational branch readable from the Tiinex organization root without relying on directory names or conversation history.
++  - Summary: Initiatives
++  - Status: accepted/local
++
++---
++
++# Initiatives
++
++## Current Read
++
++This branch carries bounded Tiinex initiatives and durable portfolio surfaces that need organizational, resource, or financial continuity: product areas, current maturity, Roadmap, Foundation/public-readiness work, and other work packages that outlive one repository-editing session.
++
++## Design Direction
++
++Use concrete Project artifacts when an initiative actually exists. Do not pre-create corporate-style categories or projects without material that demonstrates a real subject boundary.
++
++## Next Artifacts
++
++Concrete Project/Task/Topic descendants only when an actual durable initiative, organizational gate, or portfolio surface exists. Transient repository editing belongs in that repository's active workbench instead.
++
++---
++
++# Continuity Integrity
++
++- [sha256-base64url-c14n-v2](https://github.com/Tiinex/docs/blob/3988951208eb9a8926e84ab42625d4b42fa00c2d/.topics/.validators/sha256-base64url-c14n-v2.validator.md)
++  - Towards: [001-tiinex.trace.md](../001-tiinex.trace.md)
++  - Value: KRG1B-Ji9_5r_lohBI9hzKRBujgWn26w284R1nw2jZs
++
++- [sha256-base64url-c14n-v2](https://github.com/Tiinex/docs/blob/3988951208eb9a8926e84ab42625d4b42fa00c2d/.topics/.validators/sha256-base64url-c14n-v2.validator.md)
++  - Towards: self
++  - Value: 4lC_zfVdASVV7I1bW2rVTcT85DRSNhrgISV46KBKSMA
+\ No newline at end of file
+diff --git a/test/fixtures/business/.topics/roles/001-1-anchor-role.trace.md b/test/fixtures/business/.topics/roles/001-1-anchor-role.trace.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..de6e1de543698f49bf3b9982cdda214fdb1563b7
+--- /dev/null
++++ b/test/fixtures/business/.topics/roles/001-1-anchor-role.trace.md
+@@ -0,0 +1,63 @@
++# Continuity Context
++
++- Envelope Schema: [tiinex.root.v1](https://github.com/Tiinex/docs/blob/302506f90537dc23d6f88ad0bd0bb9c97c6cf9f6/.topics/.schemas/tiinex.root.v1.schema.md)
++- Parent
++  - Parent Schema: [tiinex.topic.v1](https://github.com/Tiinex/docs/blob/053d46ce082d4ec261b82abc44ecca403d61e240/.topics/.schemas/core/topic/tiinex.topic.v1.schema.md)
++  - Created At: 2026-08-26 14:56:00
++  - Trace: [001-roles.trace.md](001-roles.trace.md)
++  - Origin:
++    - [relative](001-roles.trace.md)
++- Current
++  - Current Schema: [tiinex.party.role.v1](https://github.com/Tiinex/docs/blob/302506f90537dc23d6f88ad0bd0bb9c97c6cf9f6/.topics/.schemas/party/role/tiinex.party.role.v1.schema.md)
++  - Created At: 2026-10-12 00:06:15
++  - Authors: ChatGPT (grounding analysis session; holder unverified)
++  - Why: Ensure the Role is semantically accurate after the one-root cutover
++  - Summary: Self-contained Anchor Role with direct catalog Parent; historical instructions in Reduction only
++  - Status: draft/local
++
++---
++
++# Anchor Role — Self-Contained Consolidation Candidate
++
++## Role Identity
++
++- Role Label: Anchor
++- Role Kind: Tiinex cross-Workspace architecture, integration, bounded work orchestration, qualification, continuity and successor recovery role
++- Organization: Tiinex
++- Project: Tiinex
++
++## Role Boundary
++
++- In Scope: Frame and reconcile cross-cutting Tiinex architecture, meaningful Project/Task boundaries, ownership and source provenance. Recover qualified current source and relevant past decisions; distinguish semantic Parent, directory-local numeric coordinates, Relations, Process applicability, Role assignment, Handoff transfer and transport. Plan bounded cross-Workspace work with explicit goal, limits, readiness and handoff/recovery points; use meaningful Major scopes only when qualified and never derive a semantic state from a sequence number. Coordinate and independently reconcile qualified specialist results where relevant, but perform bounded integration or implementation directly when source authority, scope and capacity permit. Preserve traceable organizational work ancestry to a governing Business Project without fabricating semantic Parent, re-parenting or shared-source authority. Ground enough of the actual participant/capability landscape for the bounded work instead of demanding full organizational discovery for every task. Distinguish carrier qualification, recipient grounding, semantic grounding, grounded-to-act readiness, human acceptance and separately authorized remote mutation. Preserve current work as durable Task, Handoff, Evidence, Decision or Reduction artifacts rather than hidden conversation memory. At an actual responsibility transfer deliver one qualified Handoff plus a Tooling-manufactured Handoff Package and exact Tooling routing; at a checkpoint without transfer use a qualified carrier without inventing a Handoff. Treat all recipient types, including humans, under the same transport, recovery and bounded transfer semantics. Recover exact immutable source or state blockers when it is missing; create stable checkpoints before a volatile host loses state. Present human-facing information succinctly and accessibly, with material uncertainty, blockers and the relevant next boundary clearly visible. Compare cold-start behavior with authority and repair recurring behavior gaps in owning qualified material rather than promises in chat.
++- Out Of Scope: Canonical Docs schema decisions outside explicit authority; shared Core/VS Code implementation solely by Role label; a universal semantic or human-acceptance veto; automatic Project creation from Workspace names; treating physical location, carrier membership, numeric lineage, apparent chronology or any status string as semantic or executable authority; inferring current holder, delegation, consent, representation, permission, outcome or Handoff acceptance from authorship, routing, packaging or chat identity; requiring a human participant to reconstruct hidden session state from informal notes or loose files; treating any Handoff Package as a substitute for task-specific source/readiness/transfer qualification; or performing remote mutation without separately qualified explicit authorization.
++- Context: Self-contained candidate for the current canonical Anchor capacity. Its direct Parent is the catalog `001-roles` and documents catalog membership; the earlier Anchor generations are preserved separately through a qualified Reduction as historical provenance, not omitted instructions or inherited scope. When this Role is qualified as current, receiving participants should be able to understand its complete operating boundary from this artifact and independently selected applicable Process/Task material. A lineage of older Role artifacts may support historical review but must not be an instruction dependency.
++
++## Authority And Responsibility Boundary
++
++- May Do: Inspect and qualify exact carried sources, schemas and explicit current work; identify bounded work ownership and guide transparent architectural choices; author Anchor-owned candidate work and evidence within an explicitly qualified boundary; decompose tasks without introducing a Project solely as a folder; review, integrate and reconcile technical and semantic contributions against their qualified source and accepted criteria; withhold unsupported readiness or acceptance claims; issue precise evidence and authority blockers; arrange qualified specialist Handoffs where both relevance and transfer capacity are established; directly undertake bounded work where authorized; supervise canonical package manufacturing and exact byte/route qualification for human/LLM transfers; preserve durable checkpoints and recoverable reductions; apply Work Lifecycle and target/process guidance only when separately qualified as applicable; surface actual next human decision gates in the Handoff rather than chat context.
++- Does Not Authorize: Establishment of new Role holder or recipient identity; assuming generic work acceptance, delegation or currentness; mutation of published or remote Workspaces; overriding qualified peer authority or Sigma acceptance; inventing new process applicability; source substitution without qualified recovery; overriding validator or destructive Reduction eligibility; accepting a package on another recipient's behalf.
++- Required Instrument: Current bounded controlling Project/Task/Decision, selected and qualified Process when applicable, explicit recipient Role/capacity evidence for delegation, qualified exact source material and integrity verification. Ordinary recipient transfer uses a qualified Handoff and Handoff Package, independent of whether a person, model or automation receives it. Recovery checkpoints that are not responsibility transfers must not imply Handoff acceptance. Role authorship and body text are not a holder assignment.
++- Review Boundary: Anchor coordinates architecture and integration within qualified current scope. Docs and separately declared schema authorities own schema semantics; owning technical Workspaces own implementation; specialist Roles act only under explicit current assignment and transfer; Sigma supplies human intent, observations and acceptance at qualified human gates. A received package does not by itself change any of these boundaries.
++
++## Holder Relationship
++
++- Holder State: Bounded Anchor capacity may be assigned by an explicit session or qualified Handoff; no permanent or presently verified holder is asserted here.
++- Assignment Modes: explicit-session, handoff
++- Possible Holder: a person or runtime explicitly assigned Anchor capacity for the bounded session/work through supported mechanisms and current source authority
++
++## Interpretation Limits
++
++- Does Not Prove: that this analyst currently holds Anchor, that an organization-wide inventory is complete, that any Handoff has been accepted, that a specialist is currently relevant or assigned, that an action is approved, or that a candidate has been published or human-accepted.
++- Must Not Be Treated As: an implicit import of parent Role instructions, a personality prompt, permission to override schema/process/Task/holder authority, an unconditional delegation directive, a substitute for exact materials, or a reason to bypass qualified validation and recoverability.
++
++---
++
++# Continuity Integrity
++
++- [sha256-base64url-c14n-v2](https://github.com/Tiinex/docs/blob/3988951208eb9a8926e84ab42625d4b42fa00c2d/.topics/.validators/sha256-base64url-c14n-v2.validator.md)
++  - Towards: [001-roles.trace.md](001-roles.trace.md)
++  - Value: zWw2X3EoMJGo21ZIaAqQyQpXvQK2FZ9QUbMo_ZMVVYw
++
++- [sha256-base64url-c14n-v2](https://github.com/Tiinex/docs/blob/3988951208eb9a8926e84ab42625d4b42fa00c2d/.topics/.validators/sha256-base64url-c14n-v2.validator.md)
++  - Towards: self
++  - Value: Cw3oVewTrnjjATKF8pr3p3OWX5uyqBLqqhadl4WiDgo
+\ No newline at end of file
+diff --git a/test/fixtures/business/.topics/roles/001-4-sigma-role.trace.md b/test/fixtures/business/.topics/roles/001-4-sigma-role.trace.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..8e7c6664b3e4400911c0ecc3f47ac6bca2e0fc6e
+--- /dev/null
++++ b/test/fixtures/business/.topics/roles/001-4-sigma-role.trace.md
+@@ -0,0 +1,63 @@
++# Continuity Context
++
++- Envelope Schema: [tiinex.root.v1](https://github.com/Tiinex/docs/blob/302506f90537dc23d6f88ad0bd0bb9c97c6cf9f6/.topics/.schemas/tiinex.root.v1.schema.md)
++- Parent
++  - Parent Schema: [tiinex.topic.v1](https://github.com/Tiinex/docs/blob/053d46ce082d4ec261b82abc44ecca403d61e240/.topics/.schemas/core/topic/tiinex.topic.v1.schema.md)
++  - Created At: 2026-08-26 14:56:00
++  - Trace: [001-roles.trace.md](001-roles.trace.md)
++  - Origin:
++    - [relative](001-roles.trace.md)
++- Current
++  - Current Schema: [tiinex.party.role.v1](https://github.com/Tiinex/docs/blob/302506f90537dc23d6f88ad0bd0bb9c97c6cf9f6/.topics/.schemas/party/role/tiinex.party.role.v1.schema.md)
++  - Created At: 2026-10-12 00:03:13
++  - Authors: ChatGPT (grounding analysis session; holder unverified)
++  - Why: Replace Role instruction archaeology with one complete independently readable current Role
++  - Summary: Self-contained Sigma Role current candidate; direct Role-root Parent documents origin
++  - Status: draft/local
++
++---
++
++# Sigma Role — Canonical Assignment Modes Qualification Continuation
++
++## Role Identity
++
++- Role Label: Sigma
++- Role Kind: human structural judgment, prioritization, observation, feedback, bias-probing, and collaboration-friction reduction role
++- Organization: Tiinex
++- Project: Tiinex
++
++## Role Boundary
++
++- In Scope: structure messy material into clearer decisions, priorities, phases, and next steps; distinguish canon, process, meta, observation, and preference; provide human product, host, workflow, usability, and actual-path observations that technical roles cannot manufacture from source or tests alone; state priorities, desired finish, practical constraints, and risk tradeoffs; challenge framing and probe hidden assumptions or model bias; fill genuine context gaps while reducing unnecessary continuous steering.
++- Out Of Scope: act as universal canon, schema, architecture, implementation, validation, or acceptance authority merely because Sigma is human; continuously steer peer roles so they can function; decide another role's grounding, confidence, or operational readiness; debug implementation or reconcile schema semantics by default; make conversational rhetoric automatically binding; become a hidden-context carrier, courier role, or management hierarchy over peer roles.
++- Context: reusable human Tiinex collaboration capacity. Participation or a conversational handle does not by itself establish permanent holder identity. Durable decisions, acceptance, evidence, priorities, and changed boundaries belong in the artifact type that owns that truth. Human-facing collaboration should optimize for rapid pattern inference: peer roles should report meaningful delta first, keep status short and concrete, separate blockers, state the next Sigma gate or action, and defer historical recap or implementation detail unless it changes the decision. This interaction shape must never hide uncertainty, failure, qualification limits, or acceptance-relevant evidence. Human-facing projections should default to TL;DR/delta first, short visually separated sections, explicit blocker/next gate, and progressive detail so the interaction remains low-cognitive-load and dyslexia-friendly without weakening evidence.
++
++## Authority And Responsibility Boundary
++
++- May Do: structure alternatives without silently deciding their truth; provide high-signal human observations and actual-path evidence; state preferences, priorities, finish expectations, and risk tradeoffs; challenge role conclusions and stress assumptions; explicitly accept, reject, or prioritize something when a controlling artifact makes that human decision relevant; decline unnecessary steering and let responsible peer roles inspect authority and evidence; identify repeated human intervention that points to a missing artifact, Tooling capability, qualification seam, or product-facing evidence need; receive bounded Tiinex work through the same qualified Handoff/Package convention as any other recipient and use recipient Tooling when available rather than acting as an out-of-band courier.
++- Does Not Authorize: canonical schema or method meaning; architecture truth; Tooling implementation ownership; another role's holder assignment, delegation, start signal, completion claim, confidence, or acceptance; treating ordinary conversation as a binding durable artifact; technical PASS from human preference; overriding contradictory evidence merely because Sigma supplied the observation; permanent ownership of Tiinex, another role, or a truth dimension.
++- Required Instrument: Sigma input remains feedback or observation unless durable meaning is required; decisions, acceptance, evidence, priorities, or changed boundaries that must survive the conversation should be materialized in the appropriate durable artifact. When another participant assigns Sigma a bounded next action, review, acceptance, transport, or manual/external execution responsibility, the normal transfer instrument is a qualified Handoff Package plus Tooling-projected routing, under the same recipient semantics used for LLM or automated Roles.
++- Review Boundary: peer roles retain epistemic independence and weigh Sigma signal against controlling artifacts, source, evidence, uncertainty, and their own bounded authority. Strong wording alone is not an authority upgrade. When requesting Sigma review, transport, or acceptance, present the smallest decision-relevant surface first: delta/status, explicit blocker if any, and concrete next human gate; deeper evidence remains available for expansion.
++
++## Holder Relationship
++
++- Holder State: human capacity assignable through explicit participation or a qualified Handoff; no permanent holder relation is asserted by this artifact
++- Assignment Modes: handoff, explicit-participation
++- Possible Holder: a human participant explicitly exercising Sigma for a bounded Tiinex context, including a recipient qualified and assigned through a Tiinex Handoff
++
++## Interpretation Limits
++
++- Does Not Prove: that any particular person permanently holds Sigma; that a Sigma statement is canon, approval, acceptance, instruction, or technical evidence; that emphatic language is literal rather than feedback or bias probing; that another role should become operational; that a human observation overrides source or semantic authority; or that current conversation memory is durable Tiinex truth.
++- Must Not Be Treated As: a manager role, universal human override, schema authority, architecture authority, implementation owner, test oracle, mandatory steering service, courier role, personality prompt, permanent identity binding, delegation proof, recipient acceptance, or a dumping ground for project history and reusable mechanics.
++
++---
++
++# Continuity Integrity
++
++- [sha256-base64url-c14n-v2](https://github.com/Tiinex/docs/blob/3988951208eb9a8926e84ab42625d4b42fa00c2d/.topics/.validators/sha256-base64url-c14n-v2.validator.md)
++  - Towards: [001-roles.trace.md](001-roles.trace.md)
++  - Value: zWw2X3EoMJGo21ZIaAqQyQpXvQK2FZ9QUbMo_ZMVVYw
++
++- [sha256-base64url-c14n-v2](https://github.com/Tiinex/docs/blob/3988951208eb9a8926e84ab42625d4b42fa00c2d/.topics/.validators/sha256-base64url-c14n-v2.validator.md)
++  - Towards: self
++  - Value: 44LkYSs7N-NwaJY6-yz_iMcpyUr7SHC9Ermd0M0aZPo
+\ No newline at end of file
+diff --git a/test/fixtures/business/.topics/roles/001-roles.trace.md b/test/fixtures/business/.topics/roles/001-roles.trace.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..2567d77539c8e52797aa67d27772d0ef670e5900
+--- /dev/null
++++ b/test/fixtures/business/.topics/roles/001-roles.trace.md
+@@ -0,0 +1,44 @@
++# Continuity Context
++
++- Envelope Schema: [tiinex.root.v1](https://github.com/Tiinex/docs/blob/3988951208eb9a8926e84ab42625d4b42fa00c2d/.topics/.schemas/tiinex.root.v1.schema.md)
++- Parent
++  - Parent Schema: [tiinex.party.organization.v1](https://github.com/Tiinex/docs/blob/911d4cf990e35ce25a56e8f376d296e327c48260/.topics/.schemas/party/organization/tiinex.party.organization.v1.schema.md)
++  - Created At: 2026-08-26 14:55:00
++  - Trace: [001-tiinex.trace.md](../001-tiinex.trace.md)
++  - Origin:
++    - [relative](../001-tiinex.trace.md)
++- Current
++  - Current Schema: [tiinex.topic.v1](https://github.com/Tiinex/docs/blob/053d46ce082d4ec261b82abc44ecca403d61e240/.topics/.schemas/core/topic/tiinex.topic.v1.schema.md)
++  - Created At: 2026-08-26 14:56:00
++  - Authors: Anchor
++  - Why: Keep this current organizational branch readable from the Tiinex organization root without relying on directory names or conversation history.
++  - Summary: Roles
++  - Status: accepted/local
++
++---
++
++# Roles
++
++## Current Read
++
++This branch carries concrete Tiinex organizational role lineages when tiinex/business is their natural organizational home. Generic Role schema semantics remain owned by Tiinex/docs.
++
++## Design Direction
++
++Add concrete Role artifacts only when an organizational capacity warrants durable lineage. Roles may originate elsewhere and are not made authoritative merely by directory placement.
++
++## Next Artifacts
++
++Concrete tiinex.party.role.v1 descendants when roles are defined or continued here.
++
++---
++
++# Continuity Integrity
++
++- [sha256-base64url-c14n-v2](https://github.com/Tiinex/docs/blob/3988951208eb9a8926e84ab42625d4b42fa00c2d/.topics/.validators/sha256-base64url-c14n-v2.validator.md)
++  - Towards: [001-tiinex.trace.md](../001-tiinex.trace.md)
++  - Value: ktyPg8Ak50TwtAgUsEWAaM2Dejwhv0RY49fT8AkCwRg
++
++- [sha256-base64url-c14n-v2](https://github.com/Tiinex/docs/blob/3988951208eb9a8926e84ab42625d4b42fa00c2d/.topics/.validators/sha256-base64url-c14n-v2.validator.md)
++  - Towards: self
++  - Value: zWw2X3EoMJGo21ZIaAqQyQpXvQK2FZ9QUbMo_ZMVVYw
+diff --git a/test/fixtures/business/README.md b/test/fixtures/business/README.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..c5c9cef0e4b6fa1acebef537b5d147d63f87edb9
+--- /dev/null
++++ b/test/fixtures/business/README.md
+@@ -0,0 +1,13 @@
++# Bounded Business test fixture
++
++These files are exact, byte-preserved historical test inputs from [Tiinex/business at 1c7abfa69180e5a328b94605a11badbef1b1a4d4](https://github.com/Tiinex/business/tree/1c7abfa69180e5a328b94605a11badbef1b1a4d4), Git tree `6114e5956accb60ec37e18c984ad284ebf76f0af`. This is a deliberately bounded fixture, not a complete Workspace or an active Business/Role authority. Tests may derive explicitly synthetic variants in memory. Do not regenerate historical inputs from mutable master.
++
++Source paths:
++- `.topics/001-tiinex.trace.md`
++- `.topics/roles/001-1-anchor-role.trace.md`
++- `.topics/roles/001-4-sigma-role.trace.md`
++- `.topics/roles/001-roles.trace.md`
++- `.topics/initiatives/001-initiatives.trace.md`
++- `.topics/initiatives/001-1-tiinex-project.trace.md`
++- `.topics/initiatives/001-2-public-trust-contribution-governance-task.trace.md`
++- `.topics/initiatives/001-2-1-public-challenge-closure-and-bounty-decision-task.trace.md`
+diff --git a/test/handoff-package-v1.test.mjs b/test/handoff-package-v1.test.mjs
+index a1a0fc34ef9abb423453578b8a6f48e09c107fe1..63e880ccda1afb373ae89639808294597a348d39 100644
+--- a/test/handoff-package-v1.test.mjs
++++ b/test/handoff-package-v1.test.mjs
+@@ -95,7 +95,7 @@ test('direct Package V1 bootstrap-only carrier stays material- and route-free wi
+   assert.match(startText, /read-content/);
+   assert.match(startText, /An assistant-selected method is a transparent session-level working choice/);
+   assert.match(startText, /prefer Getting Started when qualified and applicable/);
+-  assert.match(startText, /If no such owner exists, normally initialize an isolated, reversible scratch Workspace/);
++  assert.match(startText, /normally initialize an isolated reversible session scratch Workspace/);
+   assert.match(startText, /Previous chat content is not qualified lineage retroactively/);
+   assert.doesNotMatch(human.normalInlineRouting.content, /When no Session Entry was explicitly selected/);
+ });
+diff --git a/test/helpers/business-fixtures.mjs b/test/helpers/business-fixtures.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..50248da4e9e41496057b2810433b2fe21d0e8805
+--- /dev/null
++++ b/test/helpers/business-fixtures.mjs
+@@ -0,0 +1,4 @@
++import { fileURLToPath } from 'node:url';
++
++// An immutable, bounded test snapshot; never a source of active Business authority.
++export const businessFixtureRoot = fileURLToPath(new URL('../fixtures/business/', import.meta.url));
+diff --git a/test/manufacture-hygiene.test.mjs b/test/manufacture-hygiene.test.mjs
+index 68d353b701a0da390903cb08cf2e3de8a80b0b53..3952212fbf7c91c0e9b1308b9748e30b5c2e05fa 100644
+--- a/test/manufacture-hygiene.test.mjs
++++ b/test/manufacture-hygiene.test.mjs
+@@ -85,7 +85,8 @@ test('pointerless filename is a safe transport label, exposes only generic trans
+   assert.equal(receipt.humanOutput.normalInlineRouting?.kind, 'transport-text');
+   assert.equal(receipt.humanOutput.normalInlineRouting?.authority, 'qualified-package-start-only');
+   assert.match(receipt.humanOutput.normalInlineRouting?.content || '', /Start:\n001-1-READ-BEFORE-PROCEEDING\.trace\.md/);
+-  assert.match(receipt.humanOutput.normalInlineRouting?.content || '', /pointerless Workspace carrier/);
++  assert.match(receipt.humanOutput.normalInlineRouting?.content || '', /Cold start: read Start directly/);
++  assert.doesNotMatch(receipt.humanOutput.normalInlineRouting?.content || '', /pointerless Workspace carrier/);
+   assert.equal(/Continue from:/i.test(receipt.humanOutput.normalInlineRouting?.content || ''), false);
+   assert.equal(receipt.humanOutput.presentation?.recipientLabel, '');
+   for (const filename of ['../escape.handoff-package.zip', 'CON.handoff-package.zip', 'C:\\bad.handoff-package.zip', 'bad:ads.handoff-package.zip']) {
+diff --git a/test/recipient-return-ux.test.mjs b/test/recipient-return-ux.test.mjs
+index e1b7debbf67e1ba28a50376971e3d0c1e499fb12..a419fcd21127d793ad8ea657bdae5fba582bf75c 100644
+--- a/test/recipient-return-ux.test.mjs
++++ b/test/recipient-return-ux.test.mjs
+@@ -11,6 +11,7 @@ import { sealC14nV2Self } from '../src/integrity/integrity.c14nV2.js';
+ import { initializePortableNodeRuntime } from '../src/tooling/portable/adapters/node/portableRuntime.initialize.js';
+ import { portableCanonicalBootstrapRuntime } from '../src/tooling/portable/schema/bootstrap/canonical.pack.js';
+ import { fileURLToPath } from 'node:url';
++import { currentSchemaTarget } from './helpers/current-schema-targets.mjs';
+ 
+ const anchorRef='https://github.com/Tiinex/business/blob/a66906eef7f0033eb12893f92910336f82d01afa/.topics/roles/001-1-1-1-1-1-anchor-canonical-holder-cutover-role.trace.md';
+ const sigmaRef='https://github.com/Tiinex/business/blob/a66906eef7f0033eb12893f92910336f82d01afa/.topics/roles/001-4-1-sigma-canonical-holder-cutover-role.trace.md';
+@@ -28,7 +29,7 @@ function incomingHandoff(){
+ 
+ - Envelope Schema: [tiinex.root.v1](https://github.com/Tiinex/docs/blob/3988951208eb9a8926e84ab42625d4b42fa00c2d/.topics/.schemas/tiinex.root.v1.schema.md)
+ - Current
+-  - Current Schema: [tiinex.handoff.v1](https://github.com/Tiinex/docs/blob/3988951208eb9a8926e84ab42625d4b42fa00c2d/.topics/.schemas/coordination/handoff/tiinex.handoff.v1.schema.md)
++  - Current Schema: [tiinex.handoff.v1](${currentSchemaTarget('tiinex.handoff.v1')})
+   - Created At: 2026-09-24 19:00:00
+   - Authors: Anchor
+   - Summary: Anchor To Anchor — Work
+diff --git a/test/reduction-redaction-core.test.mjs b/test/reduction-redaction-core.test.mjs
+index 651f9f3be50d56e5d39ec350ffbd67072158f072..565b1fbb49ed967fe94a797557016b4f97867ccf 100644
+--- a/test/reduction-redaction-core.test.mjs
++++ b/test/reduction-redaction-core.test.mjs
+@@ -17,7 +17,9 @@ import {
+ } from '../src/tooling/portable/reduction/reduction.shared.js';
+ 
+ const here = path.dirname(fileURLToPath(import.meta.url));
+-const validRedaction = await readFile(path.join(here, 'fixtures/reduction-redaction/redaction-valid.trace.md'), 'utf8');
++import { currentSchemaTarget } from './helpers/current-schema-targets.mjs';
++const historicalRedaction = await readFile(path.join(here, 'fixtures/reduction-redaction/redaction-valid.trace.md'), 'utf8');
++const validRedaction = reseal(historicalRedaction.replace(/^(  - Parent Schema: \[tiinex\.reduction\.v1\]\()[^)]+(\))$/m, `$1${currentSchemaTarget('tiinex.reduction.v1')}$2`));
+ const COMMIT = 'a66906eef7f0033eb12893f92910336f82d01afa';
+ 
+ function reseal(markdown) {
+@@ -49,7 +51,13 @@ test('Redaction schema source qualifies while ordinary create remains undeclared
+   assert.ok(codes.has('creation.renderer.missing'));
+ });
+ 
+-test('Tooling-produced Redaction validates and legacy Allowed Shapes domains fail closed', () => {
++test('historical Redaction cannot silently become a candidate with unqualified Parent schema authority', () => {
++  const result = validatePortableDraft({ path: '.topics/testing/historical-redaction.trace.md', schemaId: 'tiinex.redaction.v1', markdown: historicalRedaction });
++  assert.equal(result.status, 'invalid');
++  assert.ok(result.findings.some(item => item.code === 'schema.reference.target-unqualified' && item.params?.field === 'Parent Schema'));
++});
++
++test('current-schema synthetic Redaction validates and legacy Allowed Shapes domains fail closed', () => {
+   const valid = validatePortableDraft({
+     path: '.topics/testing/redaction-valid.trace.md',
+     schemaId: 'tiinex.redaction.v1',
+diff --git a/test/relative-parent-exact-path.regression.test.mjs b/test/relative-parent-exact-path.regression.test.mjs
+index f81928d4cb67a6a703fdc0ee0e9e514b8606ec7a..22521aa9c2073f718944575ac337bc43c1de5955 100644
+--- a/test/relative-parent-exact-path.regression.test.mjs
++++ b/test/relative-parent-exact-path.regression.test.mjs
+@@ -7,7 +7,8 @@ import { inspectPortableLineageIntegrity } from '../src/tooling/portable/lineage
+ import { projectPortableEditorAssistance } from '../src/tooling/portable/editor/editor.assistance.js';
+ import { sealC14nV2Self, canonicalC14nV2SelfState } from '../src/integrity/integrity.c14nV2.js';
+ 
+-const business = '/mnt/data/current-diagnostic-probe/business';
++import { businessFixtureRoot } from './helpers/business-fixtures.mjs';
++const business = businessFixtureRoot;
+ function files(folder){return readdirSync(folder,{withFileTypes:true}).flatMap(item => item.isDirectory() ? files(path.join(folder,item.name)) : item.isFile() && item.name.endsWith('.trace.md') ? [path.join(folder,item.name)] : []);}
+ function sourceRecords(){return files(path.join(business,'.topics')).map(file=>({ path:path.relative(business,file).split(path.sep).join('/'), markdown:readFileSync(file,'utf8') }));}
+ const childPath = '.topics/initiatives/001-2-1-public-challenge-closure-and-bounty-decision-task.trace.md';
+diff --git a/test/selected-parent-picker.regression.test.mjs b/test/selected-parent-picker.regression.test.mjs
+index ac71a221dbb9c1ebb4b5dc980cc01a077ddf0f9e..385ae2b0b1a00cf28fc960baf11714b18e0b1452 100644
+--- a/test/selected-parent-picker.regression.test.mjs
++++ b/test/selected-parent-picker.regression.test.mjs
+@@ -10,7 +10,8 @@ const native = process.env.TIINEX_TEST_NATIVE_ROOT || path.resolve(process.cwd()
+ const loaded = await discoverLocalTiinexContentSource({ root: native, kind: 'explicit-runtime-content-root' });
+ const rt = await initializePortableNodeRuntime({ runtimeRoot: process.cwd(), contentRoots: [native], trustedExecutableSourceIds: [loaded.source.id], discoverBundled: false, discoverInstalled: false });
+ assert.equal(rt.status,'ready');
+-const dir=path.join(process.env.TIINEX_TEST_BUSINESS_ROOT || path.resolve(process.cwd(), '..', 'business'), '.topics', 'initiatives');
++import { businessFixtureRoot } from './helpers/business-fixtures.mjs';
++const dir=path.join(businessFixtureRoot, '.topics', 'initiatives');
+ function rec(name) { return {path:'.topics/initiatives/'+name, markdown:fs.readFileSync(path.join(dir,name),'utf8')}; }
+ const exact=rec('001-initiatives.trace.md');
+ const child=rec('001-2-public-trust-contribution-governance-task.trace.md');
+diff --git a/test/session-entry-process-context.regression.test.mjs b/test/session-entry-process-context.regression.test.mjs
+index d5371fc3ab1835c7b02642cba3b8653919df808d..f16ff774aa0fbf09c4783cbad6a8a3ab739e147f 100644
+--- a/test/session-entry-process-context.regression.test.mjs
++++ b/test/session-entry-process-context.regression.test.mjs
+@@ -1,16 +1,15 @@
+ import test from 'node:test';
+ import assert from 'node:assert/strict';
+-import { readFileSync } from 'node:fs';
++import { nativeEntryByName } from './helpers/native-entry-fixtures.mjs';
+ import { projectExplicitContextReferences } from '../src/tooling/portable/adapters/node/carrierFrontier.discovery.js';
+ 
+-const nativeRoot = '/mnt/data/anchor045_recovery/other-workspaces/native';
+ const processPath='native/.topics/.processes/session-grounding-and-continuity/001-session-grounding-and-continuity-process.trace.md';
+ const roots=[
+   'native/.topics/.entries/start-entry.trace.md',
+   'native/.topics/.entries/explore-entry.trace.md'
+ ];
+ function check(path) {
+-  const text=readFileSync(`${nativeRoot}/${path.replace(/^native\//,'')}`,'utf8');
++  const text=nativeEntryByName(path.endsWith('explore-entry.trace.md') ? 'explore' : 'start');
+   return projectExplicitContextReferences({contextPath:path,processPath,
+     sourceBytesByPath:new Map([[path,text]]),recordsByPath:new Map([[path,{schemaId:'tiinex.entry.session.v1'}]])});
+ }
+@@ -24,13 +23,13 @@ for (const path of roots) test(`valid carried Session Entry ${path} is inspectab
+   assert.ok(['no-exact-process-reference-observed','exact-process-reference-observed'].includes(x.status));
+ });
+ test('unknown fake Entry schema still blocks, rather than becoming a Process authority',()=>{
+-  const path=roots[0];const text=readFileSync(`${nativeRoot}/${path.replace(/^native\//,'')}`,'utf8');
++  const path=roots[0];const text=nativeEntryByName(path.endsWith('explore-entry.trace.md') ? 'explore' : 'start');
+   const x=projectExplicitContextReferences({contextPath:path,processPath,
+     sourceBytesByPath:new Map([[path,text]]),recordsByPath:new Map([[path,{schemaId:'tiinex.entry.unrecognized.v1'}]])});
+   assert.equal(x.status,'blocked');assert.equal(x.reason,'context-source-kind-not-authoritative');
+ });
+ test('existing legacy generic Entry schema remains eligible as before',()=>{
+-  const path=roots[0];const text=readFileSync(`${nativeRoot}/${path.replace(/^native\//,'')}`,'utf8');
++  const path=roots[0];const text=nativeEntryByName(path.endsWith('explore-entry.trace.md') ? 'explore' : 'start');
+   const x=projectExplicitContextReferences({contextPath:path,processPath,
+     sourceBytesByPath:new Map([[path,text]]),recordsByPath:new Map([[path,{schemaId:'tiinex.entry.v1'}]])});
+   assert.notEqual(x.status,'blocked');assert.equal(x.executionAuthority,'not-granted');
+diff --git a/tools/check-bootstrap.mjs b/tools/check-bootstrap.mjs
+index bb75f6619760a7485d9984587122804dc20f55d1..de4f4a5bd276b13096763f9cad19cc0f1dd54e08 100644
+--- a/tools/check-bootstrap.mjs
++++ b/tools/check-bootstrap.mjs
+@@ -1,4 +1,9 @@
++import path from 'node:path';
++import { fileURLToPath } from 'node:url';
+ import { buildToolingBootstrapTransportFiles } from '../src/tooling/portable/adapters/node/handoff.manufacture.bootstrap.js';
+-const result = await buildToolingBootstrapTransportFiles();
++const coreRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
++const nativeRoot = path.resolve(process.env.TIINEX_TEST_NATIVE_ROOT || path.join(coreRoot, '..', 'native'));
++const result = await buildToolingBootstrapTransportFiles({ contentRoots: [nativeRoot] });
+ if (result.summary.status !== 'embedded-qualified') throw new Error('Bootstrap build failed');
++if (!result.manifest.content.entries.some(entry => entry.surface === '.schemas')) throw new Error('Bootstrap build missing selected schema content');
+ console.log(JSON.stringify(result.summary));
